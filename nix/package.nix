@@ -2,11 +2,19 @@
   lib,
   stdenv,
   fetchurl,
-  autoPatchelfHook,
+  patchelf,
   udev,
 }:
 let
   release = lib.importJSON ./release.json;
+  # patchelf 0.19.3 aborts on this binary when it sets the rpath (rewriteSectionsExecutable: curOff == neededSpace).
+  patchelf_0_15 = patchelf.overrideAttrs {
+    version = "0.15.2";
+    src = fetchurl {
+      url = "https://github.com/NixOS/patchelf/releases/download/0.15.2/patchelf-0.15.2.tar.bz2";
+      hash = "sha256-F3RfVkFZyOIo/EEtplogSLhGxLa0Igt3y/IkFuAvLXw=";
+    };
+  };
 in
 stdenv.mkDerivation {
   pname = "fnox";
@@ -18,12 +26,6 @@ stdenv.mkDerivation {
   };
   sourceRoot = ".";
 
-  nativeBuildInputs = [ autoPatchelfHook ];
-  buildInputs = [
-    stdenv.cc.cc.lib
-    udev
-  ];
-
   dontConfigure = true;
   dontBuild = true;
 
@@ -33,7 +35,18 @@ stdenv.mkDerivation {
     runHook postInstall
   '';
 
-  # A missing library passes autoPatchelf only when nothing names it; running the binary does not.
+  postFixup = ''
+    ${patchelf_0_15}/bin/patchelf \
+      --set-interpreter ${stdenv.cc.bintools.dynamicLinker} \
+      --set-rpath ${
+        lib.makeLibraryPath [
+          stdenv.cc.cc.lib
+          udev
+        ]
+      } $out/bin/fnox
+  '';
+
+  # Running the binary catches a library the rpath misses.
   doInstallCheck = true;
   installCheckPhase = ''
     $out/bin/fnox --version | grep -F ${release.version}
